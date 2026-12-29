@@ -13,7 +13,7 @@
 - Add config `[posts]` `all_posts_path` to set `posts.all_posts` URL
 - Add config `[posts]` `url_prefix` to set prefix for all `posts.*` URLS
 - Add `static/htmd.css` and `static/htmd.js` to add a fragment link next to headings
-- Add search with [Pagefind](https://pagefind.app/) to `htmd build`
+- Add search with [Pagefind](https://pagefind.app/) to `htmd build` and `htmd preview`
 - Support posts and pages in sub directories
 - Support [cusdis](https://cusdis.com/) comments
 - Visit a random unvisited post

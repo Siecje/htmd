@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 import signal
 import socket
+import tempfile
 import threading
 import time
 import types
 import typing
 
 import click
-from flask import Flask
+from flask import Flask, Response, send_from_directory
 from watchdog.events import (
     DirCreatedEvent,
     DirDeletedEvent,
@@ -39,6 +40,41 @@ from ..utils import (
     sync_posts,
     validate_post,
 )
+from .build import index_site
+
+
+class RefreshEvent(threading.Event):
+    """Track changes even after the browser has consumed a refresh event."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.revision = 0
+
+    @typing.override
+    def set(self) -> None:
+        self.revision += 1
+        super().set()
+
+
+def setup_preview_search(app: Flask, root: Path, refresh: RefreshEvent) -> None:
+    # Freezing removes old files, so keep the preview separate from the build.
+    app.config['FREEZER_DESTINATION'] = root / 'site'
+    output = root / 'index'
+    prefix = app.config['PAGEFIND_OUTPUT'].strip('/')
+    indexed_revision = -1
+    lock = threading.Lock()
+
+    @app.route(f'/{prefix}/<path:filename>')
+    def pagefind(filename: str) -> Response:
+        nonlocal indexed_revision
+        # Browsers request the UI scripts and styles in parallel.
+        with lock:
+            revision = refresh.revision
+            if indexed_revision != revision:
+                site.freezer.freeze()
+                index_site(app, output)
+                indexed_revision = revision
+            return send_from_directory(output, filename)
 
 
 def create_stop_event() -> threading.Event:
@@ -305,7 +341,7 @@ def watch_disk(
         minify_js_dir = None
 
     posts_path = app.config['FLATPAGES_ROOT']
-    template_path = Path(app.config['TEMPLATE_FOLDER'])
+    project_dir = site.get_project_dir()
 
     observer = Observer()
     observer.daemon = True
@@ -332,12 +368,14 @@ def watch_disk(
             path=str(posts_path),
             recursive=True,
         )
-        if template_path.exists():
-            template_handler = TemplateHandler(refresh_event, app)
-            observer.schedule(
-                template_handler,
-                path=str(template_path),
-            )
+        for folder in ('TEMPLATE_FOLDER', 'PAGES_FOLDER'):
+            path = project_dir / app.config[folder]
+            if path.is_dir():
+                observer.schedule(
+                    TemplateHandler(refresh_event, app),
+                    path=str(path),
+                    recursive=True,
+                )
         observer.start()
 
         # If webserver starts before watchdog then updates can be missed
@@ -460,7 +498,9 @@ def preview(
     ##
     # event to signal browser refresh during preview
     watch_thread_started = threading.Event()
-    refresh_event = threading.Event()
+    refresh_event = RefreshEvent()
+    search_dir = tempfile.TemporaryDirectory()
+    setup_preview_search(app, Path(search_dir.name), refresh_event)
     app.config['refresh_event'] = refresh_event
     watch_thread = threading.Thread(
         target=watch_disk,
@@ -524,4 +564,5 @@ def preview(
         with contextlib.suppress(RuntimeError):  # if a thread didn't start
             webserver_thread.join()
             watch_thread.join()
+        search_dir.cleanup()
         click.echo('Preview stopped.')

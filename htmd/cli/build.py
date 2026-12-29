@@ -1,8 +1,10 @@
+from pathlib import Path
 import subprocess
 import sys
 import warnings
 
 import click
+from flask import Flask
 
 from .. import site
 from ..utils import (
@@ -54,10 +56,20 @@ def build(
         send_stderr(str(exc))
         sys.exit(1)
 
-    build_dir = app.config.get('FREEZER_DESTINATION')
-    pagefind_dir = app.config.get('PAGEFIND_OUTPUT', 'pagefind')
-    output = build_dir / pagefind_dir
-    exclude = pagefind_dir = app.config['PAGEFIND_EXCLUDE_SELECTORS']
+    build_dir = app.config['FREEZER_DESTINATION']
+    try:
+        click.secho('Running Pagefind indexing...', fg='cyan')
+        index_site(app, build_dir / app.config['PAGEFIND_OUTPUT'])
+    except subprocess.CalledProcessError as e:  # pragma: no cover
+        click.secho(f'Pagefind failed: {e.stderr}', fg='red', err=True)
+
+    msg = f'Static site was created in {build_dir}'
+    click.secho(msg, fg='green')
+
+
+def index_site(app: Flask, output: Path) -> None:
+    build_dir = app.config['FREEZER_DESTINATION']
+    exclude = app.config['PAGEFIND_EXCLUDE_SELECTORS']
     keep_index_url = app.config['PAGEFIND_KEEP_INDEX_URL']
     cmd = [
         sys.executable, '-m', 'pagefind',
@@ -68,12 +80,4 @@ def build(
 
     if keep_index_url:
         cmd.append('--keep-index-url')
-
-    try:
-        click.secho('Running Pagefind indexing...', fg='cyan')
-        subprocess.run(cmd, check=True, capture_output=True, text=True)  # noqa: S603
-    except subprocess.CalledProcessError as e:  # pragma: no cover
-        click.secho(f'Pagefind failed: {e.stderr}', fg='red', err=True)
-
-    msg = f'Static site was created in {build_dir}'
-    click.secho(msg, fg='green')
+    subprocess.run(cmd, check=True, capture_output=True, text=True)  # noqa: S603

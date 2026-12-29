@@ -100,6 +100,42 @@ def test_preview_lifecycle(run_start: CliRunner) -> None:
         http_get(saved_url)
 
 
+def test_preview_search(run_start: CliRunner) -> None:
+    published = Path('build/pagefind/pagefind-entry.json')
+    published.parent.mkdir(parents=True)
+    published.write_text('existing build')
+
+    with run_preview(run_start) as base_url:
+        for name in ('pagefind-ui.js', 'pagefind-ui.css', 'pagefind.js'):
+            response = http_get(f'{base_url}/pagefind/{name}', timeout=15)
+            assert response.status_code == 200  # noqa: PLR2004
+
+        entry = http_get(f'{base_url}/pagefind/pagefind-entry.json')
+        assert entry.json()['languages']['en']['page_count'] > 0
+        missing = http_get(f'{base_url}/pagefind/missing.js')
+        assert missing.status_code == 404  # noqa: PLR2004
+
+    assert published.read_text() == 'existing build'
+
+
+def test_preview_reindexes_pages(run_start: CliRunner) -> None:
+    set_config_field('pagefind', 'output', 'custom')
+    servers: list[BaseWSGIServer] = []
+    with run_preview(run_start, webserver_collector=servers) as base_url:
+        url = f'{base_url}/custom/pagefind-entry.json'
+        before = http_get(url, timeout=15).json()['languages']['en']
+        app = servers[0].app
+        assert isinstance(app, Flask)
+        refresh = app.config['refresh_event']
+        refresh.clear()
+
+        atomic_write(Path('pages/about.html'), '<html><body>New content</body></html>')
+        assert refresh.wait(timeout=5)
+        refresh.clear()
+        after = http_get(url, timeout=15).json()['languages']['en']
+        assert after['hash'] != before['hash']
+
+
 def test_preview_css_minify_js_minify(run_start: CliRunner) -> None:
     args = ['--css-minify', '--js-minify']
     urls = (
